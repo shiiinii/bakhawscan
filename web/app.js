@@ -1,4 +1,10 @@
 'use strict';
+// Fixed detection threshold (no slider). The backend returns detections down to 0.10;
+// anything below this value is hidden. Test-set F1 was highest near 0.29 and fairly flat from 0.2 to 0.35.
+// Lower it (for example 0.20) to show more detections, raise it (0.40) to show fewer.
+const CONFIDENCE_THRESHOLD=0.25;
+// Built-in backend address, so visitors do not have to type anything. Change it if you host the API elsewhere.
+const DEFAULT_API_URL='https://bakhawscan.onrender.com';
 /* BakhawScan 2.1 — standalone PWA frontend. No libraries or backend bundled. */
 const $ = id => document.getElementById(id);
 const COLORS = {Black_spot:'#c85965', Brown_spot:'#cb8b4b', White_spot:'#5eacbe'};
@@ -124,7 +130,7 @@ function mockDetect(w,h){
     resolve({image_width:w,image_height:h,detections:out});
   },750));
 }
-async function fetchPrediction(blob, externalSignal, timeoutMs=45000){
+async function fetchPrediction(blob, externalSignal, timeoutMs=90000){
   const base=$('apiUrl').value.trim().replace(/\/+$/,'');
   if(!/^https?:\/\//i.test(base))throw Error('Set a valid http(s) API address in Settings.');
   if(location.protocol==='https:'&&base.startsWith('http:')&&!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(base))throw Error('The HTTPS app needs an HTTPS API. Update the address in Settings.');
@@ -184,7 +190,7 @@ async function analyze(){
 $('analyzeBtn').addEventListener('click',analyze);
 
 /* ---------- drawing + results ---------- */
-function shownDetections(){return state.detections.filter(d=>d.confidence >= +$('confidence').value/100);}
+function shownDetections(){return state.detections.filter(d=>d.confidence >= CONFIDENCE_THRESHOLD);}
 function drawResult(){
   if(!state.source)return;
   const c=$('resultCanvas'),src=state.source; c.width=src.width;c.height=src.height;
@@ -233,7 +239,7 @@ function renderResults(){
   $('resultSourceBadge').textContent=state.result.mode==='demo'?'Simulated demo':'FastAPI model';
   $('resultTimestamp').textContent=dateText(state.result.timestamp,true);
   $('resultCount').textContent=total;
-  $('resultThreshold').textContent='At ≥ '+$('confidence').value+'% confidence';
+  $('resultThreshold').textContent='At ≥ '+Math.round(CONFIDENCE_THRESHOLD*100)+'% confidence';
   $('resultImageCaption').textContent=state.view==='original'?'Original leaf photo':'Bounding boxes for visible detections';
   $('viewAnnotated').classList.toggle('selected',state.view==='annotated');$('viewOriginal').classList.toggle('selected',state.view==='original');
   $('viewAnnotated').setAttribute('aria-pressed',String(state.view==='annotated'));$('viewOriginal').setAttribute('aria-pressed',String(state.view==='original'));
@@ -258,7 +264,7 @@ function renderResults(){
   $('possibleCondition').textContent=interpretations.length?interpretations.join(' '):'No supported spot classes meet the current threshold. This does not confirm the leaf is healthy.';
   $('detailCount').textContent=total+' '+(total===1?'spot':'spots');
   const target=$('detectionList');target.replaceChildren();
-  if(!total){target.append(el('div','detection-empty','No matching spots at this confidence. Try lowering the threshold.'));}
+  if(!total){target.append(el('div','detection-empty','No spots were found in this photo. Try a closer, sharper photo of one leaf.'));}
   else for(const d of [...list].sort((a,b)=>b.confidence-a.confidence)){
     const row=el('div','detection-row'),name=el('div','detection-name');
     name.append(el('i','color-dot '+({Black_spot:'black',Brown_spot:'brown',White_spot:'white'}[d.class_name])),document.createTextNode(shortPretty(d.class_name)));
@@ -267,7 +273,6 @@ function renderResults(){
 }
 $('viewOriginal').addEventListener('click',()=>{state.view='original';renderResults();});
 $('viewAnnotated').addEventListener('click',()=>{state.view='annotated';renderResults();});
-$('confidence').addEventListener('input',()=>{$('confidenceValue').textContent=$('confidence').value+'%';$('liveConfidence').value=$('confidence').value;$('liveConfidenceValue').textContent=$('confidence').value+'%';store.set('bk_conf',$('confidence').value);if(state.result)renderResults();if(live.active)renderLiveOverlay();});
 $('showLabels').addEventListener('change',()=>{$('liveLabels').checked=$('showLabels').checked;store.set('bk_labels',String($('showLabels').checked));if(state.result)renderResults();if(live.active)renderLiveOverlay();});
 
 /* ---------- download + persisted scans ---------- */
@@ -284,7 +289,7 @@ $('downloadImageBtn').addEventListener('click',async()=>{
 $('downloadReportBtn').addEventListener('click',()=>{
   if(!state.result)return;
   const shown=shownDetections(),sev=severityInfo(shown);
-  const report={app:'BakhawScan',version:'2.0',mode:state.result.mode,simulated:state.result.mode==='demo',timestamp:state.result.timestamp,confidence_threshold:Number($('confidence').value)/100,image_width:state.source.width,image_height:state.source.height,visible_count:shown.length,detections:shown.map(d=>({class_name:d.class_name,confidence:d.confidence,box:d.box.map(x=>Math.round(x*100)/100)})),experimental_photo_box_coverage_percent:Number(sev.coverage.toFixed(2)),experimental_spotting_band:sev.level,notes:'Not a confirmed diagnosis. Bounding box coverage is a crude, unvalidated photo-area proxy and is not measured damaged leaf area.'};
+  const report={app:'BakhawScan',version:'2.0',mode:state.result.mode,simulated:state.result.mode==='demo',timestamp:state.result.timestamp,confidence_threshold:CONFIDENCE_THRESHOLD,image_width:state.source.width,image_height:state.source.height,visible_count:shown.length,detections:shown.map(d=>({class_name:d.class_name,confidence:d.confidence,box:d.box.map(x=>Math.round(x*100)/100)})),experimental_photo_box_coverage_percent:Number(sev.coverage.toFixed(2)),experimental_spotting_band:sev.level,notes:'Not a confirmed diagnosis. Bounding box coverage is a crude, unvalidated photo-area proxy and is not measured damaged leaf area.'};
   const blob=new Blob([JSON.stringify(report,null,2)],{type:'application/json'});
   downloadBlob(blob,'bakhawscan-report-'+filenameStamp()+'.json');
 });
@@ -422,7 +427,7 @@ function renderLiveOverlay(){
   const scale=Math.min(width/video.videoWidth,height/video.videoHeight);
   const ox=(width-video.videoWidth*scale)/2,oy=(height-video.videoHeight*scale)/2;
   const sx=video.videoWidth/live.latestFrame.width,sy=video.videoHeight/live.latestFrame.height;
-  const shown=live.latestDetections.filter(d=>d.confidence>=Number($('confidence').value)/100);
+  const shown=live.latestDetections.filter(d=>d.confidence>=CONFIDENCE_THRESHOLD);
   const fontSize=Math.max(11,Math.min(19,width/34));ctx.font=`700 ${fontSize}px system-ui, sans-serif`;ctx.textBaseline='top';ctx.lineWidth=Math.max(2,width/300);
   for(const d of shown){
     const [x1,y1,x2,y2]=d.box,col=COLORS[d.class_name];
@@ -540,7 +545,6 @@ $('liveSaveBtn').addEventListener('click',async()=>{
   const stored=saveCurrentScan();if(!stored)toast('Result available, but local history could not be saved.',true);
   navigate('results');
 });
-$('liveConfidence').addEventListener('input',()=>{$('confidence').value=$('liveConfidence').value;$('confidence').dispatchEvent(new Event('input'));});
 $('liveLabels').addEventListener('change',()=>{$('showLabels').checked=$('liveLabels').checked;$('showLabels').dispatchEvent(new Event('change'));});
 document.addEventListener('visibilitychange',()=>{if(document.hidden){if(live.active||live.cameraStarting)stopLiveCamera('Camera stopped because the app was hidden.');}});
 window.addEventListener('pagehide',()=>{if(live.active||live.cameraStarting)stopLiveCamera();});
@@ -561,10 +565,13 @@ $('scanMode').addEventListener('change',()=>{$('modeSelect').value=$('scanMode')
 $('apiUrl').addEventListener('input',()=>{store.set('bk_api',$('apiUrl').value.trim());$('settingsSaved').textContent='API address saved on this device.';updateLiveSource();});
 function init(){
   $('today').textContent=new Intl.DateTimeFormat('en-PH',{weekday:'long',month:'short',day:'numeric',year:'numeric'}).format(new Date());
-  const mode=store.get('bk_mode','demo');$('modeSelect').value=mode==='api'?'api':'demo';$('apiUrl').value=store.get('bk_api','');
-  const conf=Math.min(95,Math.max(10,Number(store.get('bk_conf','40'))||40));$('confidence').value=String(conf);$('confidenceValue').textContent=conf+'%';
-  $('showLabels').checked=store.get('bk_labels','true')!=='false';$('liveConfidence').value=String(conf);$('liveConfidenceValue').textContent=conf+'%';$('liveLabels').checked=$('showLabels').checked;
+  // One-time reset so every device starts in model mode with the built-in address (users can still change it in Settings).
+  if(store.get('bk_defaults','')!=='render-v1'){store.set('bk_mode','api');store.set('bk_api',DEFAULT_API_URL);store.set('bk_defaults','render-v1');}
+  const mode=store.get('bk_mode','api');$('modeSelect').value=mode==='demo'?'demo':'api';$('apiUrl').value=store.get('bk_api','')||DEFAULT_API_URL;
+  
+  $('showLabels').checked=store.get('bk_labels','true')!=='false';$('liveLabels').checked=$('showLabels').checked;
   updateSource();updateConnectivity();renderOverview();renderHistory();
+  { const wakeBase=validApiBase(); if(wakeBase&&$('scanMode').value==='api')fetch(wakeBase+'/health',{cache:'no-store'}).catch(()=>{}); }
   let deferredPrompt=null;
   window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;$('installBtn').hidden=false;});
   $('installBtn').addEventListener('click',async()=>{if(!deferredPrompt)return;deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;$('installBtn').hidden=true;});
