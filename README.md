@@ -1,4 +1,4 @@
-# BakhawScan — Progressive Web App
+# BakhawScan — Improved Progressive Web App
 
 An updated **static PWA frontend** for the BakhawScan student research project. It preserves the original `POST /predict` FastAPI integration and does not require Node.js, React, Streamlit, or a frontend build step.
 
@@ -9,7 +9,7 @@ An updated **static PWA frontend** for the BakhawScan student research project. 
 - Improved leaf scanner with camera/file input, drag and drop, a confidence slider, and clear simulated-versus-model labels.
 - Results screen with an image comparison toggle, per-class counts, confidence scores, educational leaf-condition notes, and exports (annotated PNG and JSON).
 - Local history with up to **12 saved scans** (photo preview, timestamp, mode, bounding boxes), delete controls, and reopen functionality.
-- Experimental **bounding-box photo coverage** indicator with explicitly unvalidated low/moderate/high bands. **This is not an estimate of actual damaged leaf area and not a medical/plant disease diagnosis.**
+- **Leaf-area severity:** the backend separates the leaf from the background and the spot pixels from healthy leaf colour, then reports the **% of leaf area covered by lesions** on a 0–5 scale (see *Severity estimation* below). Not a plant disease diagnosis.
 - Learn page with the three supported symptom classes and four mangrove species mentioned in the original proposal.
 - Installable PWA with a cached frontend shell. The trained model **does not work offline** unless separately implemented.
 
@@ -75,6 +75,7 @@ The response must be JSON and contain:
 ```
 
 - `box` coordinates are `[x1,y1,x2,y2]` in **pixels**, relative to the uploaded image.
+- The backend also adds `lesion_area_px` and `lesion_polygons` to each detection, plus `leaf` (`leaf_found`, `leaf_area_px`, `leaf_polygon`) and `severity` (`percent_leaf_area`, `grade`, `label`). These are optional: without them the app falls back to the rough box estimate.
 - Supported classes are `Black_spot`, `Brown_spot`, and `White_spot` (plural and underscore/case variants are accepted).
 - Confidence values must be decimal scores between `0` and `1`.
 - The frontend resizes the image to at most 1280 px on its longest side before uploading.
@@ -92,11 +93,42 @@ The response must be JSON and contain:
 
 If you publish a new version, update the cache name in `web/sw.js` (for example `bakhawscan-shell-v3`) so installed browsers pick up the new assets.
 
+## Severity estimation (`backend/severity.py`)
+
+Severity = lesion area ÷ leaf area × 100, using classical image processing on top of the YOLO boxes:
+
+1. Resize and Gaussian blur (noise reduction).
+2. Excess Green index `ExG = 2g − r − b` with an Otsu threshold → green tissue.
+3. Morphological closing/opening and hole filling → leaf mask (lesions inside the leaf stay part of the leaf).
+4. Connected components → keep the leaf that the detections are on.
+5. CIELAB colour difference (ΔE) from the median healthy-leaf colour, Otsu threshold inside each box → lesion pixels.
+6. Morphological opening and small-blob removal → clean lesion mask.
+7. Pixel counts → % of leaf area, graded 0 none · 1 ≤5% · 2 5–10% · 3 10–25% · 4 25–50% · 5 >50%.
+
+Each lesion pixel is credited to the most confident box only, so overlapping boxes are never double counted and the app can recompute severity at its own confidence threshold. If the leaf cannot be separated (e.g. a cluttered green background), the app falls back to the old rough box-coverage estimate and says so.
+
+Make a step-by-step figure for one photo (for the paper):
+
+```bash
+cd backend
+python severity.py path/to/leaf.jpg --out severity_steps.png
+```
+
+## Evaluating the model (`evaluate.py`)
+
+No retraining is needed. With `dataset/data.yaml` in place:
+
+```bash
+python evaluate.py
+```
+
+It evaluates `weights/run1_best.pt` and `backend/weights/best.pt` on the test split and writes `results/` with comparison tables (`comparison.md`, `per_class.csv`), the confusion matrix, PR/F1 curves, the best confidence threshold and severity example figures.
+
 ## Data and limitations
 
 - History data is stored **only in the current browser's localStorage**. It does not sync to GitHub or a server, and clearing site data may remove it. Browser quotas may allow fewer than 12 entries.
 - Real-model photos are uploaded to the configured external API during inference. Consider the backend's privacy/storage policy if deploying to real users.
 - Demo results are random simulations. The app labels demo scans separately from API scans.
-- The experimental severity-like *spotting proxy* is calculated from the fraction of the **entire photo covered by the union of detection rectangles** (an approximate grid computation). It **does not** segment the leaf or measure damaged pixels. The displayed low/moderate/high thresholds are illustrative, not scientifically validated.
+- Severity only counts lesions inside detected boxes, so a spot the model misses is not counted. Leaf segmentation assumes a mostly green leaf; very yellow/brown leaves or a green background can make it fail (the app then shows the rough box estimate). The 0–5 grades follow common leaf-area rating scales and have not been validated against expert ratings of mangrove leaves.
 - Model confidence is not the probability that a specific disease is present. The PWA cannot identify disease causes or mangrove species from detections.
 - Existing icons are kept from the original archive.
