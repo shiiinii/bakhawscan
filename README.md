@@ -1,4 +1,4 @@
-# BakhawScan — Improved Progressive Web App
+# BakhawScan — Progressive Web App
 
 An updated **static PWA frontend** for the BakhawScan student research project. It preserves the original `POST /predict` FastAPI integration and does not require Node.js, React, Streamlit, or a frontend build step.
 
