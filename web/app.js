@@ -10,6 +10,9 @@ const $ = id => document.getElementById(id);
 const COLORS = {Black_spot:'#c85965', Brown_spot:'#cb8b4b', White_spot:'#5eacbe'};
 const CLASSES = ['Black_spot','Brown_spot','White_spot'];
 const MAX_IMAGE_SIDE = 1280;
+// Users see a certainty word instead of the raw model score (the score is still used for the
+// threshold and severity, and kept in the JSON export). Bands apply to boxes already >= the threshold.
+const certainty = c => c>=0.60?'High':c>=0.40?'Medium':'Low';
 const MAX_FILE_BYTES = 15 * 1024 * 1024;
 const HISTORY_LIMIT = 12;
 const HISTORY_KEY = 'bakhawscan_v2_history';
@@ -220,7 +223,7 @@ function drawResult(){
     const [x1,y1,x2,y2]=d.box,col=COLORS[d.class_name];
     ctx.strokeStyle=col;ctx.strokeRect(x1,y1,x2-x1,y2-y1);
     if(!$('showLabels').checked)continue;
-    const text=shortPretty(d.class_name)+' '+Math.round(d.confidence*100)+'%';
+    const text=shortPretty(d.class_name);
     const width=Math.min(c.width,ctx.measureText(text).width+12),height=fs+9;
     const lx=Math.max(0,Math.min(x1,c.width-width)),ly=y1-height>=0?y1-height:Math.min(y1,c.height-height);
     ctx.fillStyle=col;ctx.fillRect(lx,ly,width,height);
@@ -271,7 +274,7 @@ function renderResults(){
   $('resultSourceBadge').textContent=state.result.mode==='demo'?'Simulated demo':'FastAPI model';
   $('resultTimestamp').textContent=dateText(state.result.timestamp,true);
   $('resultCount').textContent=total;
-  $('resultThreshold').textContent='At ≥ '+Math.round(CONFIDENCE_THRESHOLD*100)+'% confidence';
+  $('resultThreshold').textContent='Weak detections are hidden';
   $('resultImageCaption').textContent=state.view==='original'?'Original leaf photo':'Detections, measured lesions (filled) and leaf edge (dashed)';
   $('viewAnnotated').classList.toggle('selected',state.view==='annotated');$('viewOriginal').classList.toggle('selected',state.view==='original');
   $('viewAnnotated').setAttribute('aria-pressed',String(state.view==='annotated'));$('viewOriginal').setAttribute('aria-pressed',String(state.view==='original'));
@@ -310,7 +313,7 @@ function renderResults(){
   else for(const d of [...list].sort((a,b)=>b.confidence-a.confidence)){
     const row=el('div','detection-row'),name=el('div','detection-name');
     name.append(el('i','color-dot '+({Black_spot:'black',Brown_spot:'brown',White_spot:'white'}[d.class_name])),document.createTextNode(shortPretty(d.class_name)));
-    row.append(name,el('strong','',Math.round(d.confidence*100)+'% confidence'));target.append(row);
+    const level=certainty(d.confidence);row.append(name,el('strong','certainty-'+level.toLowerCase(),level+' certainty'));target.append(row);
   }
 }
 $('viewOriginal').addEventListener('click',()=>{state.view='original';renderResults();});
@@ -479,7 +482,7 @@ function renderLiveOverlay(){
     const x=ox+x1*sx*scale,y=oy+y1*sy*scale,w=(x2-x1)*sx*scale,h=(y2-y1)*sy*scale;
     ctx.strokeStyle=col;ctx.strokeRect(x,y,w,h);
     if(!$('showLabels').checked)continue;
-    const text=shortPretty(d.class_name)+' '+Math.round(d.confidence*100)+'%';
+    const text=shortPretty(d.class_name);
     const tw=Math.min(width,ctx.measureText(text).width+12),th=fontSize+9;
     const lx=Math.max(0,Math.min(x,width-tw)),ly=y>th?y-th:Math.min(y,height-th);
     ctx.fillStyle=col;ctx.fillRect(lx,ly,tw,th);ctx.fillStyle='#17271d';ctx.fillText(text,lx+6,ly+4);
